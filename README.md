@@ -152,6 +152,7 @@ Recommended low difficulty share pools:
 | pool.sethforprivacy.com  | 3333  | https://pool.sethforprivacy.com/  | Mantained by @sethforprivacy - public-pool fork      |
 | pool.stompi.de  | 3333  | http://web.stompi.de  | Mantained by @odinstar - public-pool fork      |
 |pool.solomining.de| 3333  | https://pool.solomining.de/ | Mantained by https://x.com/solo_mining |
+| pool.shbeebpool.com | 3331  | https://shbeebpool.com | Independent solo pool (PPLNS on 3333), 2% fee, devices start at difficulty 0.0001 - operator-maintained |
 
 Other standard pools not compatible with low difficulty share:
 
