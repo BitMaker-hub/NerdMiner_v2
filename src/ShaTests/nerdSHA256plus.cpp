@@ -742,3 +742,20 @@ IRAM_ATTR bool nerd_sha256d_baked(const uint32_t* digest, const uint8_t* dataIn,
 #endif
     return true;
 }
+
+// Software sha256d of an 80-byte block header stored as byte-swapped 32-bit words
+// (the layout fed to the classic ESP32 SHA peripheral), with the given nonce.
+// Used to verify hardware candidates. Returns false if the hash fails the 16-bit pre-filter.
+bool nerd_sha256d_header_bswapped(const uint8_t* header_bswapped, uint32_t nonce, uint8_t* doubleHash)
+{
+    uint32_t header[20];
+    uint32_t midstate[8];
+    uint32_t bake[16];
+
+    memcpy(header, header_bswapped, sizeof(header));
+    ByteReverseWords(header, header, sizeof(header));
+    header[19] = nonce;
+    nerd_mids(midstate, (const uint8_t*)header);
+    nerd_sha256_bake(midstate, (const uint8_t*)header + 64, bake);
+    return nerd_sha256d_baked(midstate, (const uint8_t*)header + 64, bake, doubleHash);
+}

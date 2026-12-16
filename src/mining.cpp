@@ -1029,6 +1029,10 @@ static inline void nerd_sha_ll_fill_text_block_sha256_double()
     reg_addr_buf[15] = 0x00000100;
 }
 
+#define HW_MISMATCH_LOG_INTERVAL_MS 10000
+static uint32_t s_hw_mismatch_count = 0;
+static unsigned long s_hw_mismatch_last_log = 0;
+
 void minerWorkerHw(void * task_id)
 {
   unsigned int miner_id = (uint32_t)task_id;
@@ -1067,6 +1071,11 @@ void minerWorkerHw(void * task_id)
       memcpy(sha_buffer, job->sha_buffer, 80);
 
       esp_sha_lock_engine(SHA2_256);
+      //SHA_TEXT is shared by all SHA engines on classic ESP32: hold SHA1/SHA512 too so mbedTLS
+      //falls back to software SHA instead of writing over our block (and corrupting both sides)
+      esp_sha_lock_engine(SHA1);
+      esp_sha_lock_engine(SHA2_384);
+      const bool sha512_locked = esp_sha_try_lock_engine(SHA2_512);  //fails (no deadlock) if it shares SHA2_384's lock
       for (uint32_t n = 0; n < job->nonce_count; ++n)
       {
         //((uint32_t*)(sha_buffer+64+12))[0] = __builtin_bswap32(job->nonce_start+n);
@@ -1099,9 +1108,22 @@ void minerWorkerHw(void * task_id)
           {
             if (isSha256Valid(hash))
             {
-              result->difficulty = diff_hash;
-              result->nonce = job->nonce_start+n;
-              memcpy(result->hash, hash, sizeof(hash));
+              //Verify candidate in software: the SHA peripheral is shared with mbedTLS and can be corrupted
+              uint8_t sw_hash[32];
+              if (nerd_sha256d_header_bswapped(job->sha_buffer, job->nonce_start+n, sw_hash) &&
+                  memcmp(sw_hash, hash, sizeof(hash)) == 0)
+              {
+                result->difficulty = diff_from_target(sw_hash);
+                result->nonce = job->nonce_start+n;
+                memcpy(result->hash, sw_hash, sizeof(sw_hash));
+              } else {
+                s_hw_mismatch_count++;
+                if ((s_hw_mismatch_last_log == 0) || (millis() - s_hw_mismatch_last_log > HW_MISMATCH_LOG_INTERVAL_MS))
+                {
+                  s_hw_mismatch_last_log = millis();
+                  Serial.printf("[MINER] HW hash mismatch (total %u)\n", s_hw_mismatch_count);
+                }
+              }
             }
           }
         }
@@ -1113,6 +1135,9 @@ void minerWorkerHw(void * task_id)
           break;
         }
       }
+      esp_sha_unlock_engine(SHA2_384);
+      if (sha512_locked) esp_sha_unlock_engine(SHA2_512);
+      esp_sha_unlock_engine(SHA1);
       esp_sha_unlock_engine(SHA2_256);
     } else
       vTaskDelay(2 / portTICK_PERIOD_MS);

@@ -34,4 +34,7 @@ IRAM_ATTR bool nerd_sha256d_baked(const uint32_t* digest, const uint8_t* dataIn,
 
 void ByteReverseWords(uint32_t* out, const uint32_t* in, uint32_t byteCount);
 
+/* sha256d of an 80-byte header stored as byte-swapped words (classic ESP32 HW layout) */
+bool nerd_sha256d_header_bswapped(const uint8_t* header_bswapped, uint32_t nonce, uint8_t* doubleHash);
+
 #endif /* nerdSHA256plus_H_ */
