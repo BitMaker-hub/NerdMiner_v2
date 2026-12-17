@@ -440,6 +440,9 @@ pool_data getPoolData(void){
     //pool_data pData;    
     if((mPoolUpdate == 0) || (millis() - mPoolUpdate > UPDATE_POOL_min * 60 * 1000)){      
         if (WiFi.status() != WL_CONNECTED) return pData;            
+        // Record the attempt, not only the success: otherwise a failing API (HTTP error,
+        // TLS handshake failure) is retried on every display refresh instead of once per minute
+        mPoolUpdate = millis();
         //Make first API call to get global hash and current difficulty
         HTTPClient http;
         http.setTimeout(10000);        
