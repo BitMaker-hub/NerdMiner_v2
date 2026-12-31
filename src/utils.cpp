@@ -197,8 +197,10 @@ miner_data calculateMiningData(mining_subscribe& mWorker, mining_job mJob){
     int zeros = (int) strtol(mJob.nbits.substring(0, 2).c_str(), 0, 16) - 3;
     memcpy(target + zeros - 2, mJob.nbits.substring(2).c_str(), mJob.nbits.length() - 2);
     target[TARGET_BUFFER_SIZE] = 0;
+    #ifdef DEBUG_MINING
     Serial.print("    target: "); Serial.println(target);
-    
+    #endif
+
     // bytearray target
     size_t size_target = to_byte_array(target, 32, mMiner.bytearray_target);
 
@@ -232,7 +234,6 @@ miner_data calculateMiningData(mining_subscribe& mWorker, mining_job mJob){
     snprintf(coinbase_buffer, sizeof(coinbase_buffer), "%s%s%s%s", 
              mJob.coinb1.c_str(), mWorker.extranonce1.c_str(), 
              mWorker.extranonce2.c_str(), mJob.coinb2.c_str());
-    Serial.print("    coinbase: "); Serial.println(coinbase_buffer);
     size_t str_len = strlen(coinbase_buffer)/2;
     uint8_t bytearray[str_len];
 
@@ -315,14 +316,14 @@ miner_data calculateMiningData(mining_subscribe& mWorker, mining_job mJob){
     }
     // merkle root from merkle_result
     
-    Serial.print("    merkle sha         : ");
     char merkle_root[65];
     for (int i = 0; i < 32; i++) {
-      Serial.printf("%02x", mMiner.merkle_result[i]);
       snprintf(&merkle_root[i*2], 3, "%02x", mMiner.merkle_result[i]);
     }
     merkle_root[65] = 0;
-    Serial.println("");
+    #ifdef DEBUG_MINING
+    Serial.print("    merkle sha         : "); Serial.println(merkle_root);
+    #endif
 
     // calculate blockheader
     // j.block_header = ''.join([j.version, j.prevhash, merkle_root, j.ntime, j.nbits])
