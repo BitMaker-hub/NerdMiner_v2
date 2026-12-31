@@ -778,6 +778,63 @@ static inline void nerd_sha_hal_wait_idle()
     {}
 }
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+//The engine accepts the next message block while it is still hashing the current one
+//(ESP32-S3 TRM, SHA Accelerator, Typical SHA), so the per-nonce writes can overlap the
+//calculation. Only enabled where it has been tested.
+#define NERD_SHA_OVERLAP
+
+//SHA_TEXT[9..14] are zero in both blocks and the engine does not modify them
+static inline void nerd_sha_ll_zero_common_words()
+{
+  uint32_t *reg_addr_buf = (uint32_t *)(SHA_TEXT_BASE);
+  for (int i = 9; i <= 14; ++i)
+    REG_WRITE(&reg_addr_buf[i], 0x00000000);
+}
+
+//First block: end of the header + nonce. Needs nerd_sha_ll_zero_common_words() before
+static inline __attribute__((always_inline)) void nerd_sha_ll_fill_header_block(const void *input_text, uint32_t nonce)
+{
+  const uint32_t *data_words = (const uint32_t *)input_text;
+  uint32_t *reg_addr_buf = (uint32_t *)(SHA_TEXT_BASE);
+  REG_WRITE(&reg_addr_buf[0], data_words[0]);
+  REG_WRITE(&reg_addr_buf[1], data_words[1]);
+  REG_WRITE(&reg_addr_buf[2], data_words[2]);
+  REG_WRITE(&reg_addr_buf[3], nonce);
+  REG_WRITE(&reg_addr_buf[4], 0x00000080);
+  REG_WRITE(&reg_addr_buf[5], 0x00000000);
+  REG_WRITE(&reg_addr_buf[6], 0x00000000);
+  REG_WRITE(&reg_addr_buf[7], 0x00000000);
+  REG_WRITE(&reg_addr_buf[8], 0x00000000);
+  REG_WRITE(&reg_addr_buf[15], 0x80020000);
+}
+
+//Second block, part 1: padding, does not depend on the first digest
+static inline void nerd_sha_ll_fill_inter_padding()
+{
+  uint32_t *reg_addr_buf = (uint32_t *)(SHA_TEXT_BASE);
+  REG_WRITE(&reg_addr_buf[8], 0x00000080);
+  REG_WRITE(&reg_addr_buf[15], 0x00010000);
+}
+
+//Second block, part 2: first digest, the engine must be idle.
+//Plain volatile accesses: REG_WRITE(dst, REG_READ(src)) makes GCC read dst back after
+//every write, which costs about 15% of the hashrate here.
+static inline void nerd_sha_ll_fill_inter_digest()
+{
+  volatile uint32_t *text = (volatile uint32_t *)(SHA_TEXT_BASE);
+  volatile uint32_t *digest = (volatile uint32_t *)(SHA_H_BASE);
+  text[0] = digest[0];
+  text[1] = digest[1];
+  text[2] = digest[2];
+  text[3] = digest[3];
+  text[4] = digest[4];
+  text[5] = digest[5];
+  text[6] = digest[6];
+  text[7] = digest[7];
+}
+#endif
+
 //#define VALIDATION
 void minerWorkerHw(void * task_id)
 {
@@ -833,8 +890,22 @@ void minerWorkerHw(void * task_id)
       esp_sha_acquire_hardware();
       REG_WRITE(SHA_MODE_REG, SHA2_256);
       uint32_t nend = job->nonce_start + job->nonce_count;
+#ifdef NERD_SHA_OVERLAP
+      nerd_sha_ll_zero_common_words();
+      nerd_sha_ll_fill_header_block(sha_buffer, job->nonce_start);
+#endif
       for (uint32_t n = job->nonce_start; n < nend; ++n)
       {
+#ifdef NERD_SHA_OVERLAP
+        nerd_sha_ll_write_digest(digest_mid);
+        REG_WRITE(SHA_CONTINUE_REG, 1);
+        nerd_sha_ll_fill_inter_padding();               //while block 1 is hashed
+        nerd_sha_hal_wait_idle();
+        nerd_sha_ll_fill_inter_digest();
+        REG_WRITE(SHA_START_REG, 1);
+        nerd_sha_ll_fill_header_block(sha_buffer, n+1); //next nonce, while block 2 is hashed
+        nerd_sha_hal_wait_idle();
+#else
         //nerd_sha_hal_wait_idle();
         nerd_sha_ll_write_digest(digest_mid);
         //nerd_sha_hal_wait_idle();
@@ -849,6 +920,7 @@ void minerWorkerHw(void * task_id)
         REG_WRITE(SHA_START_REG, 1);
         sha_ll_load(SHA2_256);
         nerd_sha_hal_wait_idle();
+#endif
         if (nerd_sha_ll_read_digest_if(hash))
         {
           //Serial.printf("Hw 16bit Share, nonce=0x%X\n", n);
